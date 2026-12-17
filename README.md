@@ -2,7 +2,7 @@
 
 - **App Name**: `peno recap (MM)`
 - **Package Name**: `com.peno.recapmm`
-- **Live URL**: `https://movie-recap-api-zqk9.onrender.com`
+- **Live URL**: `https://movie-recap-app-tb8k.onrender.com`
 
 ## အပြည့်အစုံ ပါဝင်ပြီးသားတွေ
 - **NO** `Made At WebIntoApp.com` Loading Screen (အမည်းရောင် `#070b14` တန်းပွင့်မယ်)
