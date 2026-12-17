@@ -23,8 +23,11 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Generate Android project and icons
         run: |
@@ -205,7 +208,7 @@ jobs:
 
           cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
 
-          python3 -m pip install --quiet pillow
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || sudo apt-get install -y -qq python3-pil
           python3 - << 'PYEOF'
           import os
           from PIL import Image, ImageDraw
@@ -218,7 +221,6 @@ jobs:
           top = (h - side) // 2
           img = img.crop((left, top, left + side, top + side))
 
-          # Detect corner background color for seamless padding
           bg_color = img.getpixel((10, 10))[:3] + (255,)
 
           sizes = {
@@ -243,7 +245,6 @@ jobs:
               resized = img.resize((sz, sz), Image.LANCZOS)
               resized.save(f"{out_dir}/ic_launcher.png")
 
-              # Circular icon for roundIcon
               mask = Image.new("L", (sz * 4, sz * 4), 0)
               draw = ImageDraw.Draw(mask)
               draw.ellipse((0, 0, sz * 4, sz * 4), fill=255)
@@ -252,7 +253,6 @@ jobs:
               round_img.paste(resized, (0, 0), mask)
               round_img.save(f"{out_dir}/ic_launcher_round.png")
 
-          # Adaptive foreground with safe zoom/padding so PENO isn't clipped
           for folder, fsz in fg_sizes.items():
               out_dir = f"app/src/main/res/{folder}"
               canvas = Image.new("RGBA", (fsz, fsz), bg_color)
