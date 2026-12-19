@@ -39,19 +39,48 @@ class MainActivity : AppCompatActivity() {
 
     private val appUrl = "https://movie-recap-app-tb8k.onrender.com"
 
+    private fun isVideoUri(uri: Uri): Boolean {
+        val mime = try { contentResolver.getType(uri) ?: "" } catch (_: Exception) { "" }
+        if (mime.startsWith("video/")) return true
+        val s = uri.toString().lowercase()
+        return s.endsWith(".mp4") || s.endsWith(".mkv") || s.endsWith(".mov") || s.endsWith(".webm") || s.endsWith(".avi")
+    }
+
+    /**
+     * Intercepts ANY video picked from Google Photos OR Files app right here in Kotlin!
+     * Never sends a 927MB/4GB video into WebView uploadLocalFile!
+     */
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val callback = filePathCallback ?: return@registerForActivityResult
+        val callback = filePathCallback
+        filePathCallback = null
+
         val data = result.data
+        val pickedUri: Uri? = when {
+            result.resultCode != RESULT_OK -> null
+            data?.clipData != null && data.clipData!!.itemCount > 0 -> data.clipData!!.getItemAt(0).uri
+            data?.data != null -> data.data
+            else -> null
+        }
+
+        if (pickedUri != null && isVideoUri(pickedUri)) {
+            // Cancel WebView's own uploadLocalFile completely!
+            callback?.onReceiveValue(null)
+            try {
+                contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            startOnDeviceFastFlow(pickedUri, pendingNativeApiBase)
+            return@registerForActivityResult
+        }
+
         val results: Array<Uri>? = when {
             result.resultCode != RESULT_OK -> null
             data?.clipData != null -> Array(data.clipData!!.itemCount) { i -> data.clipData!!.getItemAt(i).uri }
             data?.data != null -> arrayOf(data.data!!)
             else -> null
         }
-        callback.onReceiveValue(results)
-        filePathCallback = null
+        callback?.onReceiveValue(results)
     }
 
     private val nativeVideoPickerLauncher = registerForActivityResult(
@@ -90,116 +119,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Force-binds the native on-device audio extractor onto the file picker buttons
-     * even if the loaded web page is cached or older.
-     */
-    private fun injectOnDeviceBridge() {
-        val js = """
-            (function(){
-              if (!window.PenoNative || typeof window.PenoNative.isOnDeviceReady !== 'function') return;
-              if (window.__penoNativeHookedV111) return;
-              window.__penoNativeHookedV111 = true;
-
-              function getBase(){
-                try {
-                  if (typeof getApiBase === 'function') return getApiBase();
-                } catch(_) {}
-                return localStorage.getItem('peno_api_base') || 'https://movie-recap-api-1-mehq.onrender.com';
-              }
-
-              window.__nativeIsTr = window.__nativeIsTr || false;
-              if (typeof window.__onPenoNativeProgress !== 'function') {
-                window.__onPenoNativeProgress = function(pct, msg) {
-                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
-                  var pBar = document.getElementById(window.__nativeIsTr ? 'trProgressBar' : 'progressBar');
-                  var st = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
-                  if (pWrap) pWrap.style.display = 'block';
-                  if (pBar) pBar.style.width = Math.max(2, Math.min(100, pct)) + '%';
-                  if (st) st.innerText = msg || (pct + '%');
-                };
-              }
-              if (typeof window.__onPenoNativeCancel !== 'function') {
-                window.__onPenoNativeCancel = function() {
-                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
-                  if (pWrap) pWrap.style.display = 'none';
-                };
-              }
-              if (typeof window.__onPenoNativeError !== 'function') {
-                window.__onPenoNativeError = function(msg) {
-                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
-                  var st = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
-                  if (pWrap) pWrap.style.display = 'none';
-                  if (st) st.innerText = '❌ Error: ' + msg;
-                };
-              }
-
-              // Capture clicks on any file-picker button or input[type=file][accept*=video]
-              document.addEventListener('click', function(ev) {
-                var target = ev.target;
-                if (!target) return;
-                var inp = target.closest ? target.closest('input[type="file"]') : null;
-                if (inp && (inp.id === 'fileInput' || inp.id === 'trFileInput')) {
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  ev.stopImmediatePropagation();
-                  window.__nativeIsTr = (inp.id === 'trFileInput');
-                  if (typeof _nativeIsTr !== 'undefined') _nativeIsTr = window.__nativeIsTr;
-                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
-                  var st = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
-                  if (pWrap) pWrap.style.display = 'block';
-                  if (st) st.innerText = '⚡ ဖုန်းထဲက ဗီဒီယို ရွေးချယ်နေသည် (On-Device)...';
-                  window.PenoNative.pickVideoFast(getBase());
-                  return false;
-                }
-                var btn = target.closest ? target.closest('button') : null;
-                if (btn) {
-                  var oc = btn.getAttribute('onclick') || '';
-                  if (oc.indexOf('fileInput') !== -1 || oc.indexOf('trFileInput') !== -1) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    ev.stopImmediatePropagation();
-                    window.__nativeIsTr = (oc.indexOf('trFileInput') !== -1);
-                    if (typeof _nativeIsTr !== 'undefined') _nativeIsTr = window.__nativeIsTr;
-                    var pWrap2 = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
-                    var st2 = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
-                    if (pWrap2) pWrap2.style.display = 'block';
-                    if (st2) st2.innerText = '⚡ ဖုန်းထဲက ဗီဒီယို ရွေးချယ်နေသည် (On-Device)...';
-                    window.PenoNative.pickVideoFast(getBase());
-                    return false;
-                  }
-                }
-              }, true);
-
-              // Also override direct uploadLocalFile calls for video files
-              if (typeof window.showToast === 'function') {
-                setTimeout(function(){ window.showToast('⚡ On-Device v1.1.1 Ready'); }, 400);
-              }
-            })();
-        """.trimIndent()
-        emitJs(js)
-    }
-
     private fun startOnDeviceFastFlow(videoUri: Uri, apiBase: String) {
         val displayTitle = OnDeviceMediaEngine.queryDisplayName(this, videoUri)
+        runOnUiThread {
+            Toast.makeText(this, "⚡ ဖုန်းထဲမှာ အသံခွဲထုတ်နေပါပြီ...", Toast.LENGTH_SHORT).show()
+        }
         BackgroundTaskService.start(this, "PENO · ဖုန်းထဲမှာ အသံခွဲထုတ်နေသည်", displayTitle, 0, 100)
-        emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress(1, " + JSONObject.quote("⚡ ဖုန်းထဲမှာတင် အသံခွဲထုတ်နေသည်...") + ");")
+        emitJs("""
+            (function(){
+              var isTr = !!window.__nativeIsTr;
+              var pWrap = document.getElementById(isTr ? 'trProgressWrap' : 'progressWrap');
+              var st = document.getElementById(isTr ? 'trUploadStatus' : 'uploadStatus');
+              if (pWrap) pWrap.style.display = 'block';
+              if (st) st.innerText = '⚡ ဖုန်းထဲမှာတင် အသံခွဲထုတ်နေသည်...';
+            })();
+        """.trimIndent())
 
         bgExecutor.execute {
             try {
                 val ext = OnDeviceMediaEngine.extractAudioFast(this, videoUri) { pct, msg ->
                     BackgroundTaskService.update(this, "PENO · ဖုန်းထဲမှာ အသံခွဲထုတ်နေသည်", msg, pct, 100)
-                    emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress($pct, " + JSONObject.quote(msg) + ");")
+                    emitJs("window.__onPenoNativeProgress ? window.__onPenoNativeProgress($pct, " + JSONObject.quote(msg) + ") : (function(){var s=document.getElementById('uploadStatus');var b=document.getElementById('progressBar');if(s)s.innerText=" + JSONObject.quote(msg) + ";if(b)b.style.width='$pct%';})();")
                 }
 
                 val audioMB = String.format("%.1f", ext.sizeBytes / (1024.0 * 1024.0))
                 val upTitle = "PENO · အသံဖိုင် ($audioMB MB) တင်နေသည်"
                 BackgroundTaskService.update(this, upTitle, "0% ($audioMB MB)", 1, 100)
-                emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress(1, " + JSONObject.quote("⚡ အသံဖိုင် ($audioMB MB) ပဲ တင်နေသည်...") + ");")
 
                 val res = OnDeviceMediaEngine.uploadAudioNative(apiBase, ext.audioFile, ext.title) { pct, msg ->
                     BackgroundTaskService.update(this, upTitle, msg, pct, 100)
-                    emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress($pct, " + JSONObject.quote("⚡ $msg") + ");")
+                    val m = "⚡ $msg"
+                    emitJs("window.__onPenoNativeProgress ? window.__onPenoNativeProgress($pct, " + JSONObject.quote(m) + ") : (function(){var s=document.getElementById('uploadStatus');var b=document.getElementById('progressBar');if(s)s.innerText=" + JSONObject.quote(m) + ";if(b)b.style.width='$pct%';})();")
                 }
 
                 try { ext.audioFile.delete() } catch (_: Exception) {}
@@ -217,6 +167,9 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 val errMsg = e.message ?: "Error"
                 BackgroundTaskService.stop(this)
+                runOnUiThread {
+                    Toast.makeText(this, "Error: $errMsg", Toast.LENGTH_LONG).show()
+                }
                 emitJs("window.__onPenoNativeError && window.__onPenoNativeError(" + JSONObject.quote(errMsg) + ");")
             }
         }
@@ -268,6 +221,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        // Immediate native toast proof that v1.1.2 APK is actually running!
+        Toast.makeText(this, "⚡ PENO v1.1.2 Ready", Toast.LENGTH_LONG).show()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -321,11 +277,6 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                     false
                 }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                injectOnDeviceBridge()
             }
         }
 
