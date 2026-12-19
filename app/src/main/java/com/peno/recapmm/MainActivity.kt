@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingPermRequest: PermissionRequest? = null
     private var pendingNativeApiBase: String = "https://movie-recap-api-1-mehq.onrender.com"
     private val bgExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var localVideoServer: LocalVideoServer
 
     private val appUrl = "https://movie-recap-app-tb8k.onrender.com"
 
@@ -145,6 +146,7 @@ class MainActivity : AppCompatActivity() {
                     put("duration", if (res.optDouble("duration", 0.0) > 0) res.optDouble("duration") else ext.durationSec)
                     put("audio_mb", audioMB)
                     put("local_uri", videoUri.toString())
+                    put("local_stream_url", localVideoServer.getStreamUrl(projectId))
                 }.toString()
 
                 BackgroundTaskService.finish(this, "PENO · အသင့်ဖြစ်ပါပြီ ✅", "${ext.title} ($audioMB MB)")
@@ -195,6 +197,7 @@ class MainActivity : AppCompatActivity() {
     inner class PenoNativeBridge {
         @JavascriptInterface fun isOnDeviceReady(): Boolean = true
         @JavascriptInterface fun hasLocalVideo(projectId: String): Boolean = getLocalVideoUri(projectId) != null
+        @JavascriptInterface fun getLocalVideoStreamUrl(projectId: String): String = if (getLocalVideoUri(projectId) != null && ::localVideoServer.isInitialized) localVideoServer.getStreamUrl(projectId) else ""
         @JavascriptInterface fun pickVideoFast(apiBase: String) {
             pendingNativeApiBase = if (apiBase.isNotBlank()) apiBase else "https://movie-recap-api-1-mehq.onrender.com"
             runOnUiThread {
@@ -211,7 +214,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        Toast.makeText(this, "⚡ PENO v1.2.0 Ready", Toast.LENGTH_SHORT).show()
+        localVideoServer = LocalVideoServer(this) { pid -> getLocalVideoUri(pid) }
+        localVideoServer.start()
+        Toast.makeText(this, "⚡ PENO v1.2.1 Ready", Toast.LENGTH_SHORT).show()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -324,6 +329,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::localVideoServer.isInitialized) localVideoServer.stop()
         bgExecutor.shutdownNow()
         super.onDestroy()
     }
