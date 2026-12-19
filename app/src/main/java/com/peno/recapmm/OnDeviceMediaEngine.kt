@@ -1,16 +1,21 @@
 package com.peno.recapmm
 
+import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -38,10 +43,6 @@ object OnDeviceMediaEngine {
         }
     }
 
-    /**
-     * Fast zero-re-encode audio extraction on-device using hardware MediaExtractor + MediaMuxer.
-     * Turns a 927 MB / 4 GB movie into a tiny ~8-20 MB .m4a file in 2-5 seconds!
-     */
     fun extractAudioFast(
         context: Context,
         videoUri: Uri,
@@ -73,14 +74,10 @@ object OnDeviceMediaEngine {
             extractor.selectTrack(audioTrackIdx)
             val durationUs = if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
                 max(1L, audioFormat.getLong(MediaFormat.KEY_DURATION))
-            } else {
-                1L
-            }
+            } else 1L
             val maxInput = if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                 max(256 * 1024, audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
-            } else {
-                512 * 1024
-            }
+            } else 512 * 1024
 
             muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val dstTrackIdx = muxer.addTrack(audioFormat)
@@ -108,7 +105,6 @@ object OnDeviceMediaEngine {
                     }
                 }
             }
-
             val durSec = if (durationUs > 1L) durationUs / 1_000_000.0 else 0.0
             return ExtractResult(outFile, displayName, durSec, outFile.length())
         } finally {
@@ -118,9 +114,6 @@ object OnDeviceMediaEngine {
         }
     }
 
-    /**
-     * Uploads the tiny extracted .m4a audio on a native Android background thread (survives app switch / screen lock).
-     */
     fun uploadAudioNative(
         apiBase: String,
         audioFile: File,
@@ -131,7 +124,6 @@ object OnDeviceMediaEngine {
         val totalSize = max(1L, audioFile.length())
         val totalMB = String.format("%.1f", totalSize / (1024.0 * 1024.0))
 
-        // 1. Init upload
         val initUrl = URL("$cleanBase/recap_upload_init")
         val initConn = (initUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -147,14 +139,11 @@ object OnDeviceMediaEngine {
         }.toString()
         OutputStreamWriter(initConn.outputStream).use { it.write(initPayload) }
         val initCode = initConn.responseCode
-        if (initCode !in 200..299) {
-            throw IllegalStateException("Server Init Error ($initCode)")
-        }
+        if (initCode !in 200..299) throw IllegalStateException("Server Init Error ($initCode)")
         val initBody = BufferedReader(InputStreamReader(initConn.inputStream)).use { it.readText() }
         val uploadId = JSONObject(initBody).getString("upload_id")
         initConn.disconnect()
 
-        // 2. Chunked upload (2MB chunks, retries 3x)
         val chunkSize = 2 * 1024 * 1024
         val buf = ByteArray(chunkSize)
         var offset = 0L
@@ -202,7 +191,6 @@ object OnDeviceMediaEngine {
             }
         }
 
-        // 3. Commit
         onProgress(99, "Server မှာ အတည်ပြုနေသည်...")
         val comUrl = URL("$cleanBase/project_upload_commit/$uploadId")
         val comConn = (comUrl.openConnection() as HttpURLConnection).apply {
@@ -211,11 +199,156 @@ object OnDeviceMediaEngine {
             readTimeout = 60000
         }
         val comCode = comConn.responseCode
-        if (comCode !in 200..299) {
-            throw IllegalStateException("Commit Error ($comCode)")
-        }
+        if (comCode !in 200..299) throw IllegalStateException("Commit Error ($comCode)")
         val comBody = BufferedReader(InputStreamReader(comConn.inputStream)).use { it.readText() }
         comConn.disconnect()
         return JSONObject(comBody)
+    }
+
+    /**
+     * Phase 2: Downloads tiny Burmese AAC voiceover (~2-8MB) and muxes it directly onto
+     * the original 927MB / 4GB local video inside the phone using hardware MediaMuxer!
+     * Saves result cleanly to Movies/PENO/ with ZERO video upload and ZERO quality loss.
+     */
+    fun muxLocalVideoWithServerAudio(
+        context: Context,
+        localVideoUri: Uri,
+        apiBase: String,
+        projectId: String,
+        outBaseName: String,
+        onProgress: (pct: Int, message: String) -> Unit
+    ): String {
+        val cleanBase = apiBase.trimEnd('/')
+        val tmpDir = File(context.cacheDir, "peno_export").apply { mkdirs() }
+        val tmpAac = File(tmpDir, "voice_${projectId}.m4a")
+        val tmpOut = File(tmpDir, "out_${System.currentTimeMillis()}.mp4")
+
+        onProgress(5, "⬇️ မြန်မာအသံဖိုင် ဒေါင်းနေသည်...")
+        val conn = (URL("$cleanBase/project_audio_aac/$projectId").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 30000
+            readTimeout = 90000
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            throw IllegalStateException("အသံဖိုင် မရသေးပါ ($code) — Voice Tab မှာ အသံအရင်ထုတ်ပါ")
+        }
+        conn.inputStream.use { ins ->
+            FileOutputStream(tmpAac).use { fos ->
+                ins.copyTo(fos, 64 * 1024)
+            }
+        }
+        conn.disconnect()
+
+        onProgress(20, "⚡ ဖုန်းထဲမှာ ဗီဒီယိုနဲ့ မြန်မာအသံ ပေါင်းထုတ်နေသည်...")
+        val vidExt = MediaExtractor()
+        val audExt = MediaExtractor()
+        var muxer: MediaMuxer? = null
+
+        try {
+            vidExt.setDataSource(context, localVideoUri, null)
+            var vTrack = -1
+            var vFmt: MediaFormat? = null
+            for (i in 0 until vidExt.trackCount) {
+                val f = vidExt.getTrackFormat(i)
+                if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("video/")) {
+                    vTrack = i; vFmt = f; break
+                }
+            }
+            if (vTrack < 0 || vFmt == null) throw IllegalStateException("မူလဗီဒီယို track မတွေ့ပါ။")
+
+            audExt.setDataSource(tmpAac.absolutePath)
+            var aTrack = -1
+            var aFmt: MediaFormat? = null
+            for (i in 0 until audExt.trackCount) {
+                val f = audExt.getTrackFormat(i)
+                if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                    aTrack = i; aFmt = f; break
+                }
+            }
+            if (aTrack < 0 || aFmt == null) throw IllegalStateException("မြန်မာအသံ track မတွေ့ပါ။")
+
+            vidExt.selectTrack(vTrack)
+            audExt.selectTrack(aTrack)
+
+            val vDurUs = if (vFmt.containsKey(MediaFormat.KEY_DURATION)) max(1L, vFmt.getLong(MediaFormat.KEY_DURATION)) else 1L
+            val aDurUs = if (aFmt.containsKey(MediaFormat.KEY_DURATION)) max(1L, aFmt.getLong(MediaFormat.KEY_DURATION)) else 1L
+            val maxBuf = max(
+                if (vFmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) vFmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 1024 * 1024,
+                1024 * 1024
+            )
+
+            muxer = MediaMuxer(tmpOut.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outV = muxer.addTrack(vFmt)
+            val outA = muxer.addTrack(aFmt)
+            muxer.start()
+
+            val buf = ByteBuffer.allocate(maxBuf)
+            val info = MediaCodec.BufferInfo()
+            var lastPct = 20
+
+            // Copy video track (lossless, super fast)
+            while (true) {
+                val sz = vidExt.readSampleData(buf, 0)
+                if (sz < 0) break
+                info.offset = 0
+                info.size = sz
+                info.presentationTimeUs = max(0L, vidExt.sampleTime)
+                info.flags = vidExt.sampleFlags
+                muxer.writeSampleData(outV, buf, info)
+                vidExt.advance()
+                if (vDurUs > 1L) {
+                    val p = 20 + min(60, ((info.presentationTimeUs * 60L) / vDurUs).toInt())
+                    if (p >= lastPct + 5) {
+                        lastPct = p
+                        onProgress(p, "⚡ ဗီဒီယို ပေါင်းထုတ်နေသည်... $p%")
+                    }
+                }
+            }
+
+            // Copy Burmese AAC audio track
+            onProgress(85, "🎙️ မြန်မာအသံ ထည့်သွင်းနေသည်...")
+            while (true) {
+                val sz = audExt.readSampleData(buf, 0)
+                if (sz < 0) break
+                info.offset = 0
+                info.size = sz
+                info.presentationTimeUs = max(0L, audExt.sampleTime)
+                info.flags = audExt.sampleFlags
+                muxer.writeSampleData(outA, buf, info)
+                audExt.advance()
+                if (aDurUs > 1L && info.presentationTimeUs > vDurUs) break
+            }
+        } finally {
+            try { muxer?.stop() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
+            try { vidExt.release() } catch (_: Exception) {}
+            try { audExt.release() } catch (_: Exception) {}
+        }
+
+        onProgress(95, "💾 Gallery (Movies/PENO) မှာ သိမ်းနေသည်...")
+        val safeName = outBaseName.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32).ifBlank { "recap" }
+        val finalName = "PENO_${safeName}_${System.currentTimeMillis()}.mp4"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, finalName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/PENO")
+            }
+            val destUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Gallery မှာ သိမ်းမရပါ။")
+            context.contentResolver.openOutputStream(destUri)?.use { os ->
+                FileInputStream(tmpOut).use { fis -> fis.copyTo(os, 64 * 1024) }
+            }
+        } else {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "PENO").apply { mkdirs() }
+            val dest = File(dir, finalName)
+            tmpOut.copyTo(dest, overwrite = true)
+        }
+
+        try { tmpAac.delete() } catch (_: Exception) {}
+        try { tmpOut.delete() } catch (_: Exception) {}
+        return finalName
     }
 }

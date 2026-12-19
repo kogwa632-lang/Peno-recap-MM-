@@ -39,6 +39,17 @@ class MainActivity : AppCompatActivity() {
 
     private val appUrl = "https://movie-recap-app-tb8k.onrender.com"
 
+    private fun saveLocalVideoUri(projectId: String, uri: Uri) {
+        getSharedPreferences("peno_local_videos", MODE_PRIVATE)
+            .edit().putString(projectId, uri.toString()).apply()
+    }
+
+    private fun getLocalVideoUri(projectId: String): Uri? {
+        val s = getSharedPreferences("peno_local_videos", MODE_PRIVATE)
+            .getString(projectId, null) ?: return null
+        return try { Uri.parse(s) } catch (_: Exception) { null }
+    }
+
     private fun isVideoUri(uri: Uri): Boolean {
         val mime = try { contentResolver.getType(uri) ?: "" } catch (_: Exception) { "" }
         if (mime.startsWith("video/")) return true
@@ -51,7 +62,6 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         val callback = filePathCallback
         filePathCallback = null
-
         val data = result.data
         val pickedUri: Uri? = when {
             result.resultCode != RESULT_OK -> null
@@ -59,16 +69,12 @@ class MainActivity : AppCompatActivity() {
             data?.data != null -> data.data
             else -> null
         }
-
         if (pickedUri != null && isVideoUri(pickedUri)) {
             callback?.onReceiveValue(null)
-            try {
-                contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {}
+            try { contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             startOnDeviceFastFlow(pickedUri, pendingNativeApiBase)
             return@registerForActivityResult
         }
-
         val results: Array<Uri>? = when {
             result.resultCode != RESULT_OK -> null
             data?.clipData != null -> Array(data.clipData!!.itemCount) { i -> data.clipData!!.getItemAt(i).uri }
@@ -85,20 +91,15 @@ class MainActivity : AppCompatActivity() {
             emitJs("window.__onPenoNativeCancel && window.__onPenoNativeCancel();")
             return@registerForActivityResult
         }
-        try {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: Exception) {}
+        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
         startOnDeviceFastFlow(uri, pendingNativeApiBase)
     }
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            pendingPermRequest?.grant(pendingPermRequest?.resources)
-        } else {
-            pendingPermRequest?.deny()
-        }
+        if (granted) pendingPermRequest?.grant(pendingPermRequest?.resources)
+        else pendingPermRequest?.deny()
         pendingPermRequest = null
     }
 
@@ -108,33 +109,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun emitJs(script: String) {
         runOnUiThread {
-            try {
-                webView.evaluateJavascript(script, null)
-            } catch (_: Exception) {}
+            try { webView.evaluateJavascript(script, null) } catch (_: Exception) {}
         }
     }
 
     private fun startOnDeviceFastFlow(videoUri: Uri, apiBase: String) {
         val displayTitle = OnDeviceMediaEngine.queryDisplayName(this, videoUri)
-        runOnUiThread {
-            Toast.makeText(this, "⚡ ဖုန်းထဲမှာ အသံခွဲထုတ်နေပါပြီ...", Toast.LENGTH_SHORT).show()
-        }
+        runOnUiThread { Toast.makeText(this, "⚡ ဖုန်းထဲမှာ အသံခွဲထုတ်နေပါပြီ...", Toast.LENGTH_SHORT).show() }
         BackgroundTaskService.start(this, "PENO · ဖုန်းထဲမှာ အသံခွဲထုတ်နေသည်", displayTitle, 0, 100)
-        emitJs("""
-            (function(){
-              var isTr = !!window.__nativeIsTr;
-              var pWrap = document.getElementById(isTr ? 'trProgressWrap' : 'progressWrap');
-              var st = document.getElementById(isTr ? 'trUploadStatus' : 'uploadStatus');
-              if (pWrap) pWrap.style.display = 'block';
-              if (st) st.innerText = '⚡ ဖုန်းထဲမှာတင် အသံခွဲထုတ်နေသည်...';
-            })();
-        """.trimIndent())
+        emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress(1, " + JSONObject.quote("⚡ ဖုန်းထဲမှာတင် အသံခွဲထုတ်နေသည်...") + ");")
 
         bgExecutor.execute {
             try {
                 val ext = OnDeviceMediaEngine.extractAudioFast(this, videoUri) { pct, msg ->
                     BackgroundTaskService.update(this, "PENO · ဖုန်းထဲမှာ အသံခွဲထုတ်နေသည်", msg, pct, 100)
-                    emitJs("window.__onPenoNativeProgress ? window.__onPenoNativeProgress($pct, " + JSONObject.quote(msg) + ") : (function(){var s=document.getElementById('uploadStatus');var b=document.getElementById('progressBar');if(s)s.innerText=" + JSONObject.quote(msg) + ";if(b)b.style.width='$pct%';})();")
+                    emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress($pct, " + JSONObject.quote(msg) + ");")
                 }
 
                 val audioMB = String.format("%.1f", ext.sizeBytes / (1024.0 * 1024.0))
@@ -143,14 +132,15 @@ class MainActivity : AppCompatActivity() {
 
                 val res = OnDeviceMediaEngine.uploadAudioNative(apiBase, ext.audioFile, ext.title) { pct, msg ->
                     BackgroundTaskService.update(this, upTitle, msg, pct, 100)
-                    val m = "⚡ $msg"
-                    emitJs("window.__onPenoNativeProgress ? window.__onPenoNativeProgress($pct, " + JSONObject.quote(m) + ") : (function(){var s=document.getElementById('uploadStatus');var b=document.getElementById('progressBar');if(s)s.innerText=" + JSONObject.quote(m) + ";if(b)b.style.width='$pct%';})();")
+                    emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress($pct, " + JSONObject.quote("⚡ $msg") + ");")
                 }
 
                 try { ext.audioFile.delete() } catch (_: Exception) {}
+                val projectId = res.getString("project_id")
+                saveLocalVideoUri(projectId, videoUri)
 
                 val payload = JSONObject().apply {
-                    put("project_id", res.getString("project_id"))
+                    put("project_id", projectId)
                     put("title", ext.title)
                     put("duration", if (res.optDouble("duration", 0.0) > 0) res.optDouble("duration") else ext.durationSec)
                     put("audio_mb", audioMB)
@@ -162,53 +152,58 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 val errMsg = e.message ?: "Error"
                 BackgroundTaskService.stop(this)
-                runOnUiThread {
-                    Toast.makeText(this, "Error: $errMsg", Toast.LENGTH_LONG).show()
-                }
+                runOnUiThread { Toast.makeText(this, "Error: $errMsg", Toast.LENGTH_LONG).show() }
                 emitJs("window.__onPenoNativeError && window.__onPenoNativeError(" + JSONObject.quote(errMsg) + ");")
             }
         }
     }
 
-    inner class PenoBgBridge {
-        @JavascriptInterface
-        fun isAvailable(): Boolean = true
-
-        @JavascriptInterface
-        fun start(title: String, text: String, progress: Int, max: Int) {
-            BackgroundTaskService.start(this@MainActivity, title, text, progress, max)
+    private fun startOnDeviceExport(projectId: String, apiBase: String, title: String) {
+        val localUri = getLocalVideoUri(projectId)
+        if (localUri == null) {
+            emitJs("window.__onPenoNativeExportError && window.__onPenoNativeExportError(" + JSONObject.quote("မူလဗီဒီယိုဖိုင် မတွေ့ပါ — ဖိုင်ကို ပြန်ရွေးပေးပါ။") + ");")
+            return
         }
-
-        @JavascriptInterface
-        fun update(title: String, text: String, progress: Int, max: Int) {
-            BackgroundTaskService.update(this@MainActivity, title, text, progress, max)
-        }
-
-        @JavascriptInterface
-        fun finish(title: String, text: String) {
-            BackgroundTaskService.finish(this@MainActivity, title, text)
-        }
-
-        @JavascriptInterface
-        fun stop() {
-            BackgroundTaskService.stop(this@MainActivity)
+        BackgroundTaskService.start(this, "PENO · ဗီဒီယို ထုတ်နေသည်", title, 5, 100)
+        bgExecutor.execute {
+            try {
+                val outName = OnDeviceMediaEngine.muxLocalVideoWithServerAudio(
+                    this, localUri, apiBase, projectId, title
+                ) { pct, msg ->
+                    BackgroundTaskService.update(this, "PENO · ဗီဒီယို ထုတ်နေသည်", msg, pct, 100)
+                    emitJs("window.__onPenoNativeExportProgress && window.__onPenoNativeExportProgress($pct, " + JSONObject.quote(msg) + ");")
+                }
+                BackgroundTaskService.finish(this, "PENO · Export ပြီးပါပြီ ✅", "Movies/PENO/$outName")
+                emitJs("window.__onPenoNativeExportDone && window.__onPenoNativeExportDone(" + JSONObject.quote(outName) + ");")
+            } catch (e: Exception) {
+                val msg = e.message ?: "Export Error"
+                BackgroundTaskService.stop(this)
+                runOnUiThread { Toast.makeText(this, "Error: $msg", Toast.LENGTH_LONG).show() }
+                emitJs("window.__onPenoNativeExportError && window.__onPenoNativeExportError(" + JSONObject.quote(msg) + ");")
+            }
         }
     }
 
-    inner class PenoNativeBridge {
-        @JavascriptInterface
-        fun isOnDeviceReady(): Boolean = true
+    inner class PenoBgBridge {
+        @JavascriptInterface fun isAvailable(): Boolean = true
+        @JavascriptInterface fun start(title: String, text: String, progress: Int, max: Int) = BackgroundTaskService.start(this@MainActivity, title, text, progress, max)
+        @JavascriptInterface fun update(title: String, text: String, progress: Int, max: Int) = BackgroundTaskService.update(this@MainActivity, title, text, progress, max)
+        @JavascriptInterface fun finish(title: String, text: String) = BackgroundTaskService.finish(this@MainActivity, title, text)
+        @JavascriptInterface fun stop() = BackgroundTaskService.stop(this@MainActivity)
+    }
 
-        @JavascriptInterface
-        fun pickVideoFast(apiBase: String) {
+    inner class PenoNativeBridge {
+        @JavascriptInterface fun isOnDeviceReady(): Boolean = true
+        @JavascriptInterface fun hasLocalVideo(projectId: String): Boolean = getLocalVideoUri(projectId) != null
+        @JavascriptInterface fun pickVideoFast(apiBase: String) {
             pendingNativeApiBase = if (apiBase.isNotBlank()) apiBase else "https://movie-recap-api-1-mehq.onrender.com"
             runOnUiThread {
-                try {
-                    nativeVideoPickerLauncher.launch(arrayOf("video/*"))
-                } catch (e: Exception) {
-                    emitJs("window.__onPenoNativeError && window.__onPenoNativeError(" + JSONObject.quote(e.message ?: "Picker Error") + ");")
-                }
+                try { nativeVideoPickerLauncher.launch(arrayOf("video/*")) }
+                catch (e: Exception) { emitJs("window.__onPenoNativeError && window.__onPenoNativeError(" + JSONObject.quote(e.message ?: "Picker Error") + ");") }
             }
+        }
+        @JavascriptInterface fun exportLocalVideo(projectId: String, apiBase: String, title: String) {
+            startOnDeviceExport(projectId, apiBase.ifBlank { "https://movie-recap-api-1-mehq.onrender.com" }, title.ifBlank { "recap" })
         }
     }
 
@@ -216,13 +211,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-
-        Toast.makeText(this, "⚡ PENO v1.1.2 Ready", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "⚡ PENO v1.2.0 Ready", Toast.LENGTH_SHORT).show()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 notiPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
@@ -265,12 +257,7 @@ class MainActivity : AppCompatActivity() {
                 val uri = request?.url ?: return false
                 val host = uri.host ?: ""
                 if (host.contains("onrender.com")) return false
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    true
-                } catch (_: Exception) {
-                    false
-                }
+                return try { startActivity(Intent(Intent.ACTION_VIEW, uri)); true } catch (_: Exception) { false }
             }
         }
 
@@ -283,8 +270,7 @@ class MainActivity : AppCompatActivity() {
                 this@MainActivity.filePathCallback?.onReceiveValue(null)
                 this@MainActivity.filePathCallback = filePathCallback
                 return try {
-                    val intent = fileChooserParams?.createIntent()
-                        ?: Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
+                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
                     fileChooserLauncher.launch(intent)
                     true
                 } catch (_: Exception) {
@@ -296,11 +282,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 request ?: return
                 val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                if (wantsAudio && ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        Manifest.permission.RECORD_AUDIO
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
+                if (wantsAudio && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     pendingPermRequest = request
                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 } else {
@@ -327,20 +309,13 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                }
+                if (webView.canGoBack()) webView.goBack()
+                else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
 
-        if (savedInstanceState == null) {
-            webView.loadUrl("$appUrl?v=${System.currentTimeMillis()}")
-        } else {
-            webView.restoreState(savedInstanceState)
-        }
+        if (savedInstanceState == null) webView.loadUrl("$appUrl?v=${System.currentTimeMillis()}")
+        else webView.restoreState(savedInstanceState)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
