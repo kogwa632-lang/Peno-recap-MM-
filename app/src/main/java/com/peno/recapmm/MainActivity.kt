@@ -46,10 +46,6 @@ class MainActivity : AppCompatActivity() {
         return s.endsWith(".mp4") || s.endsWith(".mkv") || s.endsWith(".mov") || s.endsWith(".webm") || s.endsWith(".avi")
     }
 
-    /**
-     * Intercepts ANY video picked from Google Photos OR Files app right here in Kotlin!
-     * Never sends a 927MB/4GB video into WebView uploadLocalFile!
-     */
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -65,7 +61,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (pickedUri != null && isVideoUri(pickedUri)) {
-            // Cancel WebView's own uploadLocalFile completely!
             callback?.onReceiveValue(null)
             try {
                 contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -222,7 +217,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // Immediate native toast proof that v1.1.2 APK is actually running!
         Toast.makeText(this, "⚡ PENO v1.1.2 Ready", Toast.LENGTH_LONG).show()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
