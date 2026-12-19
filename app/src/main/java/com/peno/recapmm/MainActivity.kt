@@ -90,6 +90,96 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Force-binds the native on-device audio extractor onto the file picker buttons
+     * even if the loaded web page is cached or older.
+     */
+    private fun injectOnDeviceBridge() {
+        val js = """
+            (function(){
+              if (!window.PenoNative || typeof window.PenoNative.isOnDeviceReady !== 'function') return;
+              if (window.__penoNativeHookedV111) return;
+              window.__penoNativeHookedV111 = true;
+
+              function getBase(){
+                try {
+                  if (typeof getApiBase === 'function') return getApiBase();
+                } catch(_) {}
+                return localStorage.getItem('peno_api_base') || 'https://movie-recap-api-1-mehq.onrender.com';
+              }
+
+              window.__nativeIsTr = window.__nativeIsTr || false;
+              if (typeof window.__onPenoNativeProgress !== 'function') {
+                window.__onPenoNativeProgress = function(pct, msg) {
+                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
+                  var pBar = document.getElementById(window.__nativeIsTr ? 'trProgressBar' : 'progressBar');
+                  var st = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
+                  if (pWrap) pWrap.style.display = 'block';
+                  if (pBar) pBar.style.width = Math.max(2, Math.min(100, pct)) + '%';
+                  if (st) st.innerText = msg || (pct + '%');
+                };
+              }
+              if (typeof window.__onPenoNativeCancel !== 'function') {
+                window.__onPenoNativeCancel = function() {
+                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
+                  if (pWrap) pWrap.style.display = 'none';
+                };
+              }
+              if (typeof window.__onPenoNativeError !== 'function') {
+                window.__onPenoNativeError = function(msg) {
+                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
+                  var st = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
+                  if (pWrap) pWrap.style.display = 'none';
+                  if (st) st.innerText = '❌ Error: ' + msg;
+                };
+              }
+
+              // Capture clicks on any file-picker button or input[type=file][accept*=video]
+              document.addEventListener('click', function(ev) {
+                var target = ev.target;
+                if (!target) return;
+                var inp = target.closest ? target.closest('input[type="file"]') : null;
+                if (inp && (inp.id === 'fileInput' || inp.id === 'trFileInput')) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  ev.stopImmediatePropagation();
+                  window.__nativeIsTr = (inp.id === 'trFileInput');
+                  if (typeof _nativeIsTr !== 'undefined') _nativeIsTr = window.__nativeIsTr;
+                  var pWrap = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
+                  var st = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
+                  if (pWrap) pWrap.style.display = 'block';
+                  if (st) st.innerText = '⚡ ဖုန်းထဲက ဗီဒီယို ရွေးချယ်နေသည် (On-Device)...';
+                  window.PenoNative.pickVideoFast(getBase());
+                  return false;
+                }
+                var btn = target.closest ? target.closest('button') : null;
+                if (btn) {
+                  var oc = btn.getAttribute('onclick') || '';
+                  if (oc.indexOf('fileInput') !== -1 || oc.indexOf('trFileInput') !== -1) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    ev.stopImmediatePropagation();
+                    window.__nativeIsTr = (oc.indexOf('trFileInput') !== -1);
+                    if (typeof _nativeIsTr !== 'undefined') _nativeIsTr = window.__nativeIsTr;
+                    var pWrap2 = document.getElementById(window.__nativeIsTr ? 'trProgressWrap' : 'progressWrap');
+                    var st2 = document.getElementById(window.__nativeIsTr ? 'trUploadStatus' : 'uploadStatus');
+                    if (pWrap2) pWrap2.style.display = 'block';
+                    if (st2) st2.innerText = '⚡ ဖုန်းထဲက ဗီဒီယို ရွေးချယ်နေသည် (On-Device)...';
+                    window.PenoNative.pickVideoFast(getBase());
+                    return false;
+                  }
+                }
+              }, true);
+
+              // Also override direct uploadLocalFile calls for video files
+              if (typeof window.showToast === 'function') {
+                setTimeout(function(){ window.showToast('⚡ On-Device v1.1.1 Ready'); }, 400);
+              }
+            })();
+        """.trimIndent()
+        emitJs(js)
+    }
+
     private fun startOnDeviceFastFlow(videoUri: Uri, apiBase: String) {
         val displayTitle = OnDeviceMediaEngine.queryDisplayName(this, videoUri)
         BackgroundTaskService.start(this, "PENO · ဖုန်းထဲမှာ အသံခွဲထုတ်နေသည်", displayTitle, 0, 100)
@@ -112,7 +202,6 @@ class MainActivity : AppCompatActivity() {
                     emitJs("window.__onPenoNativeProgress && window.__onPenoNativeProgress($pct, " + JSONObject.quote("⚡ $msg") + ");")
                 }
 
-                // Clean up temp extracted audio file after successful upload
                 try { ext.audioFile.delete() } catch (_: Exception) {}
 
                 val payload = JSONObject().apply {
@@ -191,6 +280,7 @@ class MainActivity : AppCompatActivity() {
         webView = findViewById(R.id.webView)
         webView.setBackgroundColor(0xFF070B14.toInt())
         webView.overScrollMode = WebView.OVER_SCROLL_NEVER
+        webView.clearCache(true)
 
         ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -209,7 +299,7 @@ class MainActivity : AppCompatActivity() {
             allowContentAccess = true
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            cacheMode = WebSettings.LOAD_DEFAULT
+            cacheMode = WebSettings.LOAD_NO_CACHE
             loadWithOverviewMode = true
             useWideViewPort = true
             setSupportZoom(false)
@@ -231,6 +321,11 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                     false
                 }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                injectOnDeviceBridge()
             }
         }
 
@@ -297,7 +392,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         if (savedInstanceState == null) {
-            webView.loadUrl(appUrl)
+            webView.loadUrl("$appUrl?v=${System.currentTimeMillis()}")
         } else {
             webView.restoreState(savedInstanceState)
         }
