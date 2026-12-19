@@ -23,20 +23,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK Licenses
         run: |
-          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
-      - name: Generate Android project and icons
+      - name: Ensure missing skeleton files
         run: |
-          mkdir -p app/src/main/java/com/peno/recapmm
-          mkdir -p app/src/main/res/layout
-          mkdir -p app/src/main/res/values
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mkdir -p app/src/main/res/layout app/src/main/res/values app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
 
-          cat << 'EOF' > settings.gradle
+          if [ ! -f settings.gradle.kts ]; then
+            cat << 'EOF' > settings.gradle.kts
           pluginManagement {
               repositories {
                   google()
@@ -51,388 +47,150 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PenoRecapMM"
-          include ':app'
+          rootProject.name = "peno-recap-mm"
+          include(":app")
           EOF
+          fi
 
-          cat << 'EOF' > build.gradle
+          if [ ! -f build.gradle.kts ]; then
+            cat << 'EOF' > build.gradle.kts
           plugins {
-              id 'com.android.application' version '8.4.2' apply false
-              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
           EOF
+          fi
 
-          cat << 'EOF' > gradle.properties
+          if [ ! -f gradle.properties ]; then
+            cat << 'EOF' > gradle.properties
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
-          android.enableJetifier=true
           kotlin.code.style=official
+          android.nonTransitiveRClass=true
           EOF
+          fi
 
-          cat << 'EOF' > app/build.gradle
-          plugins {
-              id 'com.android.application'
-              id 'org.jetbrains.kotlin.android'
-          }
+          if [ ! -f app/proguard-rules.pro ]; then
+            echo "-keepattributes JavascriptInterface" > app/proguard-rules.pro
+          fi
 
-          android {
-              namespace 'com.peno.recapmm'
-              compileSdk 35
-
-              defaultConfig {
-                  applicationId "com.peno.recapmm"
-                  minSdk 24
-                  targetSdk 35
-                  versionCode 3
-                  versionName "1.0.2"
-              }
-
-              signingConfigs {
-                  release {
-                      storeFile file("${rootDir}/peno-release.jks")
-                      storePassword "peno123456"
-                      keyAlias "peno"
-                      keyPassword "peno123456"
-                  }
-              }
-
-              buildTypes {
-                  release {
-                      minifyEnabled false
-                      shrinkResources false
-                      signingConfig signingConfigs.release
-                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
-          }
-
-          dependencies {
-              implementation 'androidx.core:core-ktx:1.13.1'
-              implementation 'androidx.appcompat:appcompat:1.7.0'
-              implementation 'com.google.android.material:material:1.12.0'
-          }
+          if [ ! -f app/src/main/res/values/colors.xml ]; then
+            cat << 'EOF' > app/src/main/res/values/colors.xml
+          <resources>
+              <color name="bg_dark">#070b14</color>
+              <color name="accent">#3b82f6</color>
+          </resources>
           EOF
+          fi
 
-          touch app/proguard-rules.pro
-
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-
-              <application
-                  android:allowBackup="true"
-                  android:icon="@mipmap/ic_launcher"
-                  android:roundIcon="@mipmap/ic_launcher_round"
-                  android:label="@string/app_name"
-                  android:supportsRtl="true"
-                  android:theme="@style/Theme.PenoRecapMM"
-                  android:usesCleartextTraffic="true"
-                  android:hardwareAccelerated="true">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
-                      android:windowSoftInputMode="adjustResize">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:id="@+id/rootContainer"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent"
-              android:background="#0B0F19"
-              android:fitsSystemWindows="true">
-
-              <WebView
-                  android:id="@+id/webView"
-                  android:layout_width="match_parent"
-                  android:layout_height="match_parent"
-                  android:overScrollMode="never" />
-
-          </FrameLayout>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/values/strings.xml
+          if [ ! -f app/src/main/res/values/strings.xml ]; then
+            cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">peno recap (MM)</string>
           </resources>
           EOF
+          fi
 
-          cat << 'EOF' > app/src/main/res/values/colors.xml
+          if [ ! -f app/src/main/res/values/themes.xml ]; then
+            cat << 'EOF' > app/src/main/res/values/themes.xml
           <resources>
-              <color name="ic_launcher_background">#0B0F19</color>
-          </resources>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/values/themes.xml
-          <resources>
-              <style name="Theme.PenoRecapMM" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-                  <item name="android:statusBarColor">#0B0F19</item>
-                  <item name="android:navigationBarColor">#0B0F19</item>
-                  <item name="android:windowBackground">#0B0F19</item>
+              <style name="Theme.PenoRecap" parent="Theme.Material3.DayNight.NoActionBar">
+                  <item name="android:windowBackground">@color/bg_dark</item>
+                  <item name="android:statusBarColor">@color/bg_dark</item>
+                  <item name="android:navigationBarColor">@color/bg_dark</item>
+                  <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:windowLightNavigationBar">false</item>
               </style>
           </resources>
           EOF
+          fi
 
-          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          if [ ! -f app/src/main/res/layout/activity_main.xml ]; then
+            cat << 'EOF' > app/src/main/res/layout/activity_main.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@color/ic_launcher_background" />
-              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-          </adaptive-icon>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@color/bg_dark">
+              <WebView
+                  android:id="@+id/webView"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:background="@color/bg_dark"
+                  android:overScrollMode="never" />
+          </FrameLayout>
           EOF
+          fi
 
-          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
-
-          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || sudo apt-get install -y -qq python3-pil
-          python3 - << 'PYEOF'
-          import os
-          from PIL import Image, ImageDraw
-
-          src_path = "1797534977595.jpg"
-          img = Image.open(src_path).convert("RGBA")
-          w, h = img.size
-          side = min(w, h)
-          left = (w - side) // 2
-          top = (h - side) // 2
-          img = img.crop((left, top, left + side, top + side))
-
-          bg_color = img.getpixel((10, 10))[:3] + (255,)
-
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-
-          fg_sizes = {
-              "mipmap-mdpi": 108,
-              "mipmap-hdpi": 162,
-              "mipmap-xhdpi": 216,
-              "mipmap-xxhdpi": 324,
-              "mipmap-xxxhdpi": 432,
-          }
-
-          for folder, sz in sizes.items():
-              out_dir = f"app/src/main/res/{folder}"
-              os.makedirs(out_dir, exist_ok=True)
-              resized = img.resize((sz, sz), Image.LANCZOS)
-              resized.save(f"{out_dir}/ic_launcher.png")
-
-              mask = Image.new("L", (sz * 4, sz * 4), 0)
-              draw = ImageDraw.Draw(mask)
-              draw.ellipse((0, 0, sz * 4, sz * 4), fill=255)
-              mask = mask.resize((sz, sz), Image.LANCZOS)
-              round_img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-              round_img.paste(resized, (0, 0), mask)
-              round_img.save(f"{out_dir}/ic_launcher_round.png")
-
-          for folder, fsz in fg_sizes.items():
-              out_dir = f"app/src/main/res/{folder}"
-              canvas = Image.new("RGBA", (fsz, fsz), bg_color)
-              inner = int(fsz * 0.78)
-              icon_inner = img.resize((inner, inner), Image.LANCZOS)
-              offset = (fsz - inner) // 2
-              canvas.paste(icon_inner, (offset, offset), icon_inner)
-              canvas.save(f"{out_dir}/ic_launcher_foreground.png")
-          PYEOF
-
-          cat << 'EOF' > app/src/main/java/com/peno/recapmm/MainActivity.kt
-          package com.peno.recapmm
-
-          import android.annotation.SuppressLint
-          import android.app.DownloadManager
-          import android.content.Intent
-          import android.net.Uri
-          import android.os.Bundle
-          import android.os.Environment
-          import android.view.View
-          import android.webkit.*
-          import android.widget.Toast
-          import androidx.activity.OnBackPressedCallback
-          import androidx.activity.result.contract.ActivityResultContracts
-          import androidx.appcompat.app.AppCompatActivity
-          import androidx.core.view.ViewCompat
-          import androidx.core.view.WindowInsetsCompat
-
-          class MainActivity : AppCompatActivity() {
-
-              private lateinit var webView: WebView
-              private var filePathCallback: ValueCallback<Array<Uri>>? = null
-              private val appUrl = "https://movie-recap-app-tb8k.onrender.com"
-
-              private val fileChooserLauncher = registerForActivityResult(
-                  ActivityResultContracts.StartActivityForResult()
-              ) { result ->
-                  val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-                  filePathCallback?.onReceiveValue(uris)
-                  filePathCallback = null
-              }
-
-              @SuppressLint("SetJavaScriptEnabled")
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  setContentView(R.layout.activity_main)
-
-                  val root = findViewById<View>(R.id.rootContainer)
-                  ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-                      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                      v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                      WindowInsetsCompat.CONSUMED
-                  }
-
-                  webView = findViewById(R.id.webView)
-                  webView.setBackgroundColor(0xFF0B0F19.toInt())
-                  webView.overScrollMode = View.OVER_SCROLL_NEVER
-
-                  val settings = webView.settings
-                  settings.javaScriptEnabled = true
-                  settings.domStorageEnabled = true
-                  settings.databaseEnabled = true
-                  settings.allowFileAccess = true
-                  settings.allowContentAccess = true
-                  settings.mediaPlaybackRequiresUserGesture = false
-                  settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                  settings.loadWithOverviewMode = false
-                  settings.useWideViewPort = false
-                  settings.textZoom = 100
-                  settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
-                  settings.cacheMode = WebSettings.LOAD_DEFAULT
-                  settings.setSupportZoom(false)
-                  settings.builtInZoomControls = false
-                  settings.displayZoomControls = false
-
-                  CookieManager.getInstance().setAcceptCookie(true)
-                  CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-
-                  webView.webViewClient = object : WebViewClient() {
-                      override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                          val uri = request?.url ?: return false
-                          val scheme = uri.scheme ?: return false
-                          if (scheme == "http" || scheme == "https") {
-                              return false
-                          }
-                          return try {
-                              startActivity(Intent(Intent.ACTION_VIEW, uri))
-                              true
-                          } catch (e: Exception) {
-                              true
-                          }
-                      }
-                  }
-
-                  webView.webChromeClient = object : WebChromeClient() {
-                      override fun onShowFileChooser(
-                          webView: WebView?,
-                          filePathCallback: ValueCallback<Array<Uri>>?,
-                          fileChooserParams: FileChooserParams?
-                      ): Boolean {
-                          this@MainActivity.filePathCallback?.onReceiveValue(null)
-                          this@MainActivity.filePathCallback = filePathCallback
-                          return try {
-                              val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                                  addCategory(Intent.CATEGORY_OPENABLE)
-                                  type = "*/*"
-                              }
-                              fileChooserLauncher.launch(intent)
-                              true
-                          } catch (e: Exception) {
-                              this@MainActivity.filePathCallback = null
-                              false
-                          }
-                      }
-                  }
-
-                  webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-                      try {
-                          val request = DownloadManager.Request(Uri.parse(url))
-                          request.setMimeType(mimetype)
-                          request.addRequestHeader("User-Agent", userAgent)
-                          val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
-                          request.setTitle(fileName)
-                          request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                          request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                          val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                          dm.enqueue(request)
-                          Toast.makeText(this, "Downloading: $fileName", Toast.LENGTH_SHORT).show()
-                      } catch (e: Exception) {
-                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                      }
-                  }
-
-                  onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-                      override fun handleOnBackPressed() {
-                          if (webView.canGoBack()) {
-                              webView.goBack()
-                          } else {
-                              finish()
-                          }
-                      }
-                  })
-
-                  if (savedInstanceState == null) {
-                      webView.loadUrl(appUrl)
-                  } else {
-                      webView.restoreState(savedInstanceState)
-                  }
-              }
-
-              override fun onSaveInstanceState(outState: Bundle) {
-                  super.onSaveInstanceState(outState)
-                  webView.saveState(outState)
-              }
-          }
-          EOF
-
-      - name: Generate release keystore
+      - name: Generate PENO App Icon if source image exists
         run: |
-          keytool -genkeypair -v -keystore peno-release.jks \
-            -alias peno -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass peno123456 -keypass peno123456 \
-            -dname "CN=Peno Recap MM, OU=Studio, O=Peno, L=Yangon, ST=Yangon, C=MM"
+          if [ -f "1797534977595.jpg" ]; then
+            python3 -m pip install --break-system-packages pillow 2>/dev/null || sudo apt-get update && sudo apt-get install -y python3-pil || true
+            python3 - << 'PY'
+          import os
+          from PIL import Image
+          src = Image.open("1797534977595.jpg").convert("RGBA")
+          for dens, sz in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]:
+              d = f"app/src/main/res/mipmap-{dens}"
+              os.makedirs(d, exist_ok=True)
+              icon = src.resize((sz, sz), Image.LANCZOS)
+              icon.save(f"{d}/ic_launcher.png")
+              icon.save(f"{d}/ic_launcher_round.png")
+          fg_size = 432
+          inner = int(fg_size * 0.66)
+          canvas = Image.new("RGBA", (fg_size, fg_size), (0, 0, 0, 0))
+          resized = src.resize((inner, inner), Image.LANCZOS)
+          pos = ((fg_size - inner) // 2, (fg_size - inner) // 2)
+          canvas.paste(resized, pos, resized)
+          os.makedirs("app/src/main/res/drawable", exist_ok=True)
+          canvas.save("app/src/main/res/drawable/ic_launcher_fg.png")
+          with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", "w") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_bg_color" />\n    <foreground android:drawable="@drawable/ic_launcher_fg" />\n</adaptive-icon>\n')
+          with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", "w") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_bg_color" />\n    <foreground android:drawable="@drawable/ic_launcher_fg" />\n</adaptive-icon>\n')
+          with open("app/src/main/res/values/ic_bg.xml", "w") as f:
+              f.write('<resources><color name="ic_launcher_bg_color">#0B0F19</color></resources>\n')
+          PY
+          fi
 
-      - name: Build signed Release APK & AAB
-        run: gradle assembleRelease bundleRelease --no-daemon
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/peno-release.jks"
+          else
+            keytool -genkeypair -v \
+              -keystore "$GITHUB_WORKSPACE/peno-release.jks" \
+              -alias peno \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass peno123456 -keypass peno123456 \
+              -dname "CN=peno recap (MM), OU=App, O=Peno, L=Yangon, S=Yangon, C=MM"
+          fi
+          echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/peno-release.jks" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD || 'peno123456' }}" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS || 'peno' }}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD || 'peno123456' }}" >> "$GITHUB_ENV"
 
-      - name: Upload Release APK
+      - name: Build Signed Release APK
+        run: gradle assembleRelease
+
+      - name: Build Signed Release AAB
+        run: gradle bundleRelease
+
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: peno-recap-mm-release-apk
           path: app/build/outputs/apk/release/app-release.apk
 
-      - name: Upload Release AAB
+      - name: Upload Signed Release AAB
         uses: actions/upload-artifact@v4
         with:
           name: peno-recap-mm-release-aab
           path: app/build/outputs/bundle/release/app-release.aab
 
-      - name: Upload Keystore Backup
+      - name: Upload Release Keystore Backup
         uses: actions/upload-artifact@v4
         with:
           name: peno-release-keystore-backup
