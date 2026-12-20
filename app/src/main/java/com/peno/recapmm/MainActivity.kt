@@ -160,6 +160,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun startOnDeviceSceneCutExport(projectId: String, apiBase: String, title: String, scenesJson: String) {
+        val localUri = getLocalVideoUri(projectId)
+        if (localUri == null) {
+            emitJs("window.__onPenoNativeExportError && window.__onPenoNativeExportError(" + JSONObject.quote("မူလဗီဒီယိုဖိုင် မတွေ့ပါ — ဖိုင်ကို ပြန်ရွေးပေးပါ။") + ");")
+            return
+        }
+        BackgroundTaskService.start(this, "PENO · Recap Video ထုတ်နေသည်", title, 5, 100)
+        bgExecutor.execute {
+            try {
+                val res = OnDeviceSceneCutter.cutAndMuxToVault(
+                    this, localUri, apiBase, projectId, title, scenesJson
+                ) { pct, msg ->
+                    BackgroundTaskService.update(this, "PENO · Recap Video ထုတ်နေသည်", msg, pct, 100)
+                    emitJs("window.__onPenoNativeExportProgress && window.__onPenoNativeExportProgress($pct, " + JSONObject.quote(msg) + ");")
+                }
+                val streamUrl = localVideoServer.getStreamUrl("vault:${res.exportId}")
+                val payload = JSONObject().apply {
+                    put("id", res.exportId)
+                    put("file_name", res.fileName)
+                    put("title", title)
+                    put("duration", res.durationSec)
+                    put("stream_url", streamUrl)
+                    put("vault_saved", true)
+                }.toString()
+                BackgroundTaskService.finish(this, "PENO · App ထဲသိမ်းပြီး ✅", "မှတ်တမ်း tab မှာ ကြည့်/Save နိုင်ပါပြီ")
+                emitJs("window.__onPenoNativeExportDone && window.__onPenoNativeExportDone($payload);")
+            } catch (e: Exception) {
+                val msg = e.message ?: "Export Error"
+                BackgroundTaskService.stop(this)
+                runOnUiThread { Toast.makeText(this, "Error: $msg", Toast.LENGTH_LONG).show() }
+                emitJs("window.__onPenoNativeExportError && window.__onPenoNativeExportError(" + JSONObject.quote(msg) + ");")
+            }
+        }
+    }
+
     private fun startOnDeviceExport(projectId: String, apiBase: String, title: String) {
         val localUri = getLocalVideoUri(projectId)
         if (localUri == null) {
@@ -206,17 +241,37 @@ class MainActivity : AppCompatActivity() {
             }
         }
         @JavascriptInterface fun exportLocalVideo(projectId: String, apiBase: String, title: String) {
-            startOnDeviceExport(projectId, apiBase.ifBlank { "https://movie-recap-api-1-mehq.onrender.com" }, title.ifBlank { "recap" })
+            startOnDeviceSceneCutExport(projectId, apiBase.ifBlank { "https://movie-recap-api-1-mehq.onrender.com" }, title.ifBlank { "recap" }, "[]")
         }
+        @JavascriptInterface fun exportLocalVideoWithScenes(projectId: String, apiBase: String, title: String, scenesJson: String) {
+            startOnDeviceSceneCutExport(projectId, apiBase.ifBlank { "https://movie-recap-api-1-mehq.onrender.com" }, title.ifBlank { "recap" }, scenesJson.ifBlank { "[]" })
+        }
+        @JavascriptInterface fun listVaultExports(): String = OnDeviceSceneCutter.listVaultJson(this@MainActivity, if (::localVideoServer.isInitialized) localVideoServer else null)
+        @JavascriptInterface fun saveVaultToGallery(exportId: String): String {
+            return try {
+                val savedPath = OnDeviceSceneCutter.saveVaultToGallery(this@MainActivity, exportId)
+                JSONObject().apply { put("ok", true); put("path", savedPath) }.toString()
+            } catch (e: Exception) {
+                JSONObject().apply { put("ok", false); put("error", e.message ?: "Save Error") }.toString()
+            }
+        }
+        @JavascriptInterface fun deleteVaultExport(exportId: String): Boolean = OnDeviceSceneCutter.deleteVaultExport(this@MainActivity, exportId)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        localVideoServer = LocalVideoServer(this) { pid -> getLocalVideoUri(pid) }
+        localVideoServer = LocalVideoServer(this) { pid ->
+            if (pid.startsWith("vault:")) {
+                val f = OnDeviceSceneCutter.getVaultFile(this, pid.removePrefix("vault:"))
+                if (f != null && f.exists()) Uri.fromFile(f) else null
+            } else {
+                getLocalVideoUri(pid)
+            }
+        }
         localVideoServer.start()
-        Toast.makeText(this, "⚡ PENO v1.2.1 Ready", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "⚡ PENO v1.2.2 Ready", Toast.LENGTH_SHORT).show()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
