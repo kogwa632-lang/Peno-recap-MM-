@@ -271,7 +271,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         localVideoServer.start()
-        Toast.makeText(this, "⚡ PENO v1.2.2 Ready", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "⚡ PENO v1.2.3 Ready", Toast.LENGTH_SHORT).show()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
